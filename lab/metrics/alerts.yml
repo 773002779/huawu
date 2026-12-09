@@ -1,0 +1,56 @@
+groups:
+  - name: voip-business
+    rules:
+      - alert: ExporterDown
+        expr: up{job="voip-exporter"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "指标导出器不可用，业务指标已失联"
+
+      - alert: NoRegisteredEndpoints
+        expr: kam_registered_contacts < 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "注册终端数为 0，检查 Kamailio 与终端注册"
+
+      - alert: Sip5xxSpike
+        expr: delta(kam_sl_replies{code="5xx"}[5m]) > 5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "5 分钟内 5xx 响应超过 5 次，可能中继/后端容量或故障"
+
+      - alert: CallSetupFailureHigh
+        expr: |
+          sum(rate(fs_calls_started_total[5m])) > 0.2
+          and
+          sum(rate(fs_calls_answered_total[5m]))
+            / clamp_min(sum(rate(fs_calls_started_total[5m])), 0.0001) < 0.3
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "接通率低于 30%，检查线路、路由、被叫侧"
+
+      - alert: PddHigh
+        expr: |
+          sum(rate(fs_call_pdd_seconds_sum[5m]))
+            / clamp_min(sum(rate(fs_call_pdd_seconds_count[5m])), 0.0001) > 3
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "平均 PDD 超过 3 秒，检查 DNS/鉴权/上游响应"
+
+      - alert: MediaTimeoutSpike
+        expr: increase(fs_calls_failed_total{cause="MEDIA_TIMEOUT"}[5m]) > 3
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "媒体超时增多，检查 NAT/RTPengine/端口段"

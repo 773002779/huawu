@@ -1,0 +1,2 @@
+# 终端 B：1002，位于 172.21.0.0/24 私网，经 natsim 做 NAT
+<sip:1002@172.20.0.10>;auth_user=1002;auth_pass=lab;transport=udp;outbound="sip:172.20.0.10:5060";regint=15

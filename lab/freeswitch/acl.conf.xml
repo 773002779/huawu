@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  实验网段放行。如果你改了 compose 里的子网，这里同步改。
+-->
+<configuration name="acl.conf" description="Network Lists">
+  <network-lists>
+    <list name="lan" default="allow">
+      <node type="allow" cidr="127.0.0.1/32"/>
+      <node type="allow" cidr="172.20.0.0/16"/>
+      <node type="allow" cidr="172.21.0.0/16"/>
+    </list>
+  </network-lists>
+</configuration>

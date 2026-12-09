@@ -1,0 +1,7 @@
+# baresip 实验配置：容器里没有声卡，用 ausine 产生 1kHz 测试音、aufile 写文件
+sip_listen		0.0.0.0:5060
+audio_player		aufile,/tmp/ua-play.wav
+audio_source		ausine,1000
+audio_alert		aufile,/tmp/ua-alert.wav
+call_max_calls		4
+audio_level		no
