@@ -40,6 +40,43 @@ require_up() {
   fi
 }
 
+# Kamailio（重）启动后，dispatcher 先把 FreeSWITCH 当成"探测中"，第一次探测成功之前不分发给它，
+# 这期间的呼叫直接被回 503 No FreeSWITCH Available（最长 ds_ping_interval = 10 秒）。
+wait_kam_ready() {
+  for _ in $(seq 1 30); do
+    if kam kamcmd dispatcher.list 2>/dev/null | grep -q 'FLAGS: A'; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "!! 等了 60 秒，dispatcher 里的 FreeSWITCH 还不是 Active：docker compose exec kamailio kamcmd dispatcher.list" >&2
+  return 1
+}
+
+# 注册表是纯内存的，Kamailio（重）启动后是空的，终端要到下一次刷新才重新注册；在那之前拨 1002 会 404。
+wait_reg() {
+  for _ in $(seq 1 30); do
+    if [ "$(kam kamcmd ul.dump 2>/dev/null | grep -c Contacts)" -ge 2 ]; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "!! 等了 60 秒，注册终端数还不到 2：docker compose exec kamailio kamcmd ul.dump" >&2
+  return 1
+}
+
+# FreeSWITCH 重启或重建后要等 healthy，否则下一个实验的呼叫会失败
+wait_fs_ready() {
+  for _ in $(seq 1 45); do
+    if [ "$(docker inspect -f '{{.State.Health.Status}}' "$($DC ps -q freeswitch)" 2>/dev/null)" = healthy ]; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "!! 等了 90 秒，FreeSWITCH 还没 healthy" >&2
+  return 1
+}
+
 # ---------------------------------------------------------------- F1 单通
 f1_on() {
   require_up natsim
@@ -69,28 +106,33 @@ f3_on() {
   require_up kamailio
   kam sed -i 's|^[[:space:]]*#FAULT_F3# ||' "$KAM_CFG"
   $DC restart kamailio >/dev/null
+  wait_kam_ready
+  wait_reg
   echo "F3 已注入：所有编解码被剥离，呼叫应收到 488 Not Acceptable Here"
 }
 f3_off() {
   $DC up -d --force-recreate --no-deps kamailio >/dev/null
+  wait_kam_ready
+  wait_reg
   echo "F3 已恢复"
 }
 
 # ---------------------------------------------------------------- F4 DTMF
+# 原先是改 FreeSWITCH 的 dtmf-type=info，但造不出故障：FS 的 dtmf-type 只决定它往外发 DTMF 的方式，
+# 对端 SDP 里有 telephone-event 时照样收 RFC2833。改成在 Kamailio 上剥掉 telephone-event，
+# 模拟 SBC / 转码节点不透传 RFC2833：双方协商不上，按键到不了 IVR。
 f4_on() {
-  require_up freeswitch
-  fs sed -i 's/name="dtmf-type" value="[^"]*"/name="dtmf-type" value="info"/' \
-     "$FS_CONF/sip_profiles/internal.xml"
-  if ! fs grep -q 'name="dtmf-type"' "$FS_CONF/sip_profiles/internal.xml"; then
-    fs sed -i 's|</settings>|<param name="dtmf-type" value="info"/></settings>|' \
-       "$FS_CONF/sip_profiles/internal.xml"
-  fi
-  fscli "reloadxml" >/dev/null
-  fscli "sofia profile internal restart" >/dev/null
-  echo "F4 已注入：FS 只认 SIP INFO，RFC2833 按键将被忽略"
+  require_up kamailio
+  kam sed -i 's/^[[:space:]]*#FAULT_F4# //' "$KAM_CFG"
+  $DC restart kamailio >/dev/null
+  wait_kam_ready
+  wait_reg
+  echo "F4 已注入：SDP 里的 telephone-event 被剥掉，RFC2833 协商不上，IVR 收不到按键"
 }
 f4_off() {
-  $DC up -d --force-recreate --no-deps freeswitch >/dev/null
+  $DC up -d --force-recreate --no-deps kamailio >/dev/null
+  wait_kam_ready
+  wait_reg
   echo "F4 已恢复"
 }
 
@@ -104,10 +146,12 @@ f5_on() {
        "$FS_CONF/autoload_configs/switch.conf.xml"
   fi
   $DC restart freeswitch >/dev/null
-  echo "F5 已注入：FS 最多 2 个 leg（=1 通呼叫），第二通应收到 503"
+  wait_fs_ready
+  echo "F5 已注入：FreeSWITCH 最多 2 个会话（一通 A→B 呼叫就占满），第二通应收到 503"
 }
 f5_off() {
   $DC up -d --force-recreate --no-deps freeswitch >/dev/null
+  wait_fs_ready
   echo "F5 已恢复"
 }
 
@@ -128,13 +172,15 @@ f7_on() {
   require_up kamailio
   kam sed -i 's/modparam("registrar", "max_expires", 3600)/modparam("registrar", "max_expires", 30)/' "$KAM_CFG"
   $DC restart kamailio >/dev/null
-  sleep 6
+  wait_kam_ready
   kam iptables -I INPUT 1 -p udp --dport 5060 \
       -m string --string "REGISTER sip:" --algo bm -j DROP
   echo "F7 已注入：注册有效期 30 秒 + 续注册被丢弃，30 秒后呼叫应 404"
 }
 f7_off() {
   $DC up -d --force-recreate --no-deps kamailio >/dev/null
+  wait_kam_ready
+  wait_reg
   echo "F7 已恢复"
 }
 
@@ -153,16 +199,23 @@ f8_on() {
     cp expired.key kamailio.key
   '
   $DC restart kamailio >/dev/null
+  wait_kam_ready
+  wait_reg
   echo "F8 已注入：TLS 证书有效期落在 2020 年，客户端应握手失败"
 }
 f8_off() {
   $DC up -d --force-recreate --no-deps kamailio >/dev/null
+  wait_kam_ready
+  wait_reg
   echo "F8 已恢复"
 }
 
 # ---------------------------------------------------------------- 汇总
 revert_all() {
   $DC up -d --force-recreate --no-deps kamailio freeswitch natsim >/dev/null
+  wait_kam_ready
+  wait_reg
+  wait_fs_ready
   echo "全部故障已恢复（kamailio / freeswitch / natsim 已重建）"
 }
 
@@ -183,11 +236,18 @@ status() {
   echo "== F7 注册有效期 =="
   kam grep -n 'max_expires' "$KAM_CFG" 2>/dev/null || true
   echo
-  echo "== F4 dtmf-type =="
-  fs grep -n 'dtmf-type' "$FS_CONF/sip_profiles/internal.xml" 2>/dev/null | head -3 || true
+  echo "== F4 telephone-event 剥离 =="
+  if kam grep -q '#FAULT_F4#' "$KAM_CFG" 2>/dev/null; then
+    echo "(未启用)"
+  else
+    kam grep -n 'sdp_remove_codecs_by_name("telephone-event")' "$KAM_CFG" 2>/dev/null || echo "(未启用)"
+  fi
+  echo
+  echo "== F4 dtmf-type（实际生效的值）=="
+  fscli "sofia status profile internal" | grep '^DTMF-MODE' || true
   echo
   echo "== F5 max-sessions =="
-  fs grep -n 'max-sessions' "$FS_CONF/autoload_configs/switch.conf.xml" 2>/dev/null || true
+  fs grep -n '^[[:space:]]*<param name="max-sessions"' "$FS_CONF/autoload_configs/switch.conf.xml" 2>/dev/null || true
 }
 
 usage() {
@@ -201,7 +261,7 @@ usage() {
   f1 单通（RTP 单向丢弃）          f5 中继/会话满 503
   f2 ACK 丢失导致 30 秒断线        f6 NAT 表项老化导致中途单通
   f3 488 编解码不匹配              f7 注册过期掉线
-  f4 DTMF 方式不匹配               f8 TLS 证书过期
+  f4 DTMF 失效（2833 事件被剥）      f8 TLS 证书过期
 EOF
 }
 

@@ -1,0 +1,115 @@
+一、Kamailio：SIP 代理服务器（SIP Proxy）、注册服务器（Registrar）和路由服务器
+常用命令：
+kamailio -c -f /etc/kamailio/kamailio.cfg	语法检查
+# 查看所有注册
+kamcmd ul.dump
+# 查看所有注册，并过滤出特定 User-Agent 的终端（例如 Wildix 话机）
+kamcmd ul.dump | grep "User-Agent: Wildix" -A15
+# 查找特定 AOR（例如 2402）的注册信息，并显示匹配行及其后 25 行
+kamcmd ul.dump | grep -i 'aor: 2402' -A 25
+
+#某个特定分机（例如 326）的注册情况
+kamcmd ul.lookup location 326@your-domain.com
+
+#当前有哪些用户在线
+kamcmd ul.dump brief
+
+kamcmd core.shmmem / kamcmd pkg.stats	共享内存 / 私有内存使用情况
+kamcmd dlg.stats_active	当前活跃 dialog 统计（initial / connecting / ongoing / all）
+kamcmd ws.dump	WebSocket 连接列表（WebRTC 场景）
+kamcmd cfg.set_now_int tls ct_wq_…	运行时动态调整参数（如 TLS 相关）
+
+关键配置：
+① 监听与对外通告地址
+listen=udp:10.0.1.10:5060 advertise 203.0.113.10:5060
+listen=udp:10.0.2.10:5060
+advertise 确保 Via/Record-Route 中写入的是外部可达地址，而不是内部 IP
+② 加载并连接 rtpengine
+loadmodule "rtpengine.so"
+modparam("rtpengine", "rtpengine_sock", "udp:127.0.0.1:2223")
+③ 加载并配置 dispatcher
+# 1. 加载 dispatcher 模块
+loadmodule "dispatcher.so"
+④ 在路由中调用 rtpengine_manage()
+$avp(rtpflags) = "direction=external direction=internal replace-origin replace-session-connection";
+rtpengine_manage("$avp(rtpflags)");
+
+# 2. 指定fs集群列表文件的路径
+modparam("dispatcher", "list_file", "/etc/kamailio/dispatcher.list")
+kamcmd dispatcher.list
+
+FreeSWITCH：全程处理信令与媒体
+常用命令：
+fs_cli -x "status"	一行健康检查：uptime、版本、会话数、sessions-per-second
+fs_cli -x "sofia status"	所有 SIP Profile 状态
+fs_cli -x "sofia status profile internal"	某个 Profile 的详细信息（绑定的 SIP URI、端口、transport）
+fs_cli -x "show channels"	当前活跃通道概览（源/目的、状态）
+fs_cli -x "show channels like %detail%"	通道详细信息，含 RTP 统计
+fs_cli -x "show registrations"	当前注册到 FreeSWITCH 的 SIP 终端
+fs_cli -x "rtp_debug on" / "rtp_debug off"	实时打印每一个 RTP 包的收发日志，排障后务必关闭
+fs_cli -x "sofia profile external rescan"	重新扫描/重载网关配置
+fs_cli -x "sofia status profile external reg"	查看某个 profile 下的注册/网关状态
+
+关键配置:
+① 本地绑定与 NAT 通告
+<param name="sip-ip" value="192.0.2.10"/>
+<param name="rtp-ip" value="192.0.2.10"/>
+<param name="sip-port" value="5060"/>
+
+<!-- NAT 场景：对外通告公网 IP -->
+<param name="ext-sip-ip" value="203.0.113.1"/>
+<param name="ext-rtp-ip" value="203.0.113.1"/>
+rtp-ip：FreeSWITCH 实际绑定的本地 RTP 地址。
+
+ext-rtp-ip：写入 SDP c= 行、供对端看到的地址。在 NAT 后，rtp-ip 通常是内网 IP，ext-rtp-ip 必须是公网 IP，否则会出现“信令通、无音频”。
+
+在引入 rtpengine 的架构中，FreeSWITCH 看到的媒体对端可能已经是 rtpengine 的地址，因此 ext-rtp-ip 的取值需要与 rtpengine 的 advertised 地址协调，避免双向通告的公网 IP 不一致导致单向流。
+
+② 编解码与鉴权
+<param name="inbound-codec-prefs" value="OPUS,G722,PCMU,PCMA"/>
+<param name="outbound-codec-prefs" value="OPUS,G722,PCMU,PCMA"/>
+<param name="auth-calls" value="true"/>
+如果 Kamailio 已经做了外部鉴权，FreeSWITCH 侧对来自 Kamailio 的来话应通过 ACL 信任放行，避免双方同时鉴权导致 401/407 回环。
+
+rtpengine：媒体中继与 SDP 改写
+常用命令：
+rtpengine-ctl list interfaces	列出已加载的逻辑接口和端口范围，启动后第一件事就是确认接口和 advertised 地址正确
+rtpengine-ctl list numsessions	当前活跃媒体会话数，快速判断“媒体面有没有在干活”
+rtpengine-ctl list sessions all	列出所有会话的简要信息，可配合 grep 定位特定 Call-ID
+rtpengine-ctl list sessions <callid>	某个 Call-ID 的详细会话信息（relay 统计、codec、ingress SSRC 包计数）
+rtpengine-ctl list totals	总量统计（owned sessions、transcoded media、pps 等）
+rtpengine-ctl timeout	查看超时参数（timeout / silent-timeout 的实际生效值）
+systemctl status rtpengine-daemon	服务状态；注意不同发行版的服务名可能是 ngcp-rtpengine-daemon 或 rtpengine-daemon
+
+关键配置:/etc/rtpengine/rtpengine.conf
+① 接口定义
+[rtpengine]
+interfaces-config = interface
+listen-ng = 127.0.0.1:2223
+listen-cli = 127.0.0.1:2224
+port-min = 30000
+port-max = 39999
+
+[interface-external]
+address = 10.0.1.10
+advertised = 203.0.113.10
+
+[interface-internal]
+address = 10.0.2.10
+address：rtpengine 实际绑定的网卡 IP，必须是服务器上真实存在的地址；填成 NAT 后的公网 IP 会导致端口绑定失败。
+
+advertised：写入 SDP 的对外地址，必须与 Kamailio 的 advertise、FreeSWITCH 的 ext-rtp-ip 在逻辑上一致，形成端到端可达的媒体路径。
+
+listen-ng / listen-cli：分别供 Kamailio 控制和 rtpengine-ctl 查询使用，默认只监听 127.0.0.1，不要暴露到公网。
+② 内核转发与超时
+table = 0              # 0 = 内核转发表；-1 = 纯用户态
+timeout = 60           # 60 秒无 RTP 则结束会话
+silent-timeout = 3600
+
+
+tcp抓包：
+tcpdump -i any -s0 -y LINUX_SLL -w /tmp/f1_new.pcap 'udp portrange 30000-30100' -c 400
+查看：tshark -r /tmp/f1_new.pcap -q -o "rtp.heuristic_rtp:TRUE" -z rtp,streams
+
+客户端：
+tcpdump -i any -s0 -y LINUX_SLL -c 200 'udp and not port 5060'

@@ -9,7 +9,7 @@
 | tshark | kamailio 容器 | 无界面提取时间线、统计 |
 | Wireshark | Windows 宿主机 | 图形化读包、听 RTP、画流程图 |
 | baresip | ua-a / ua-b | 模拟终端，发/收媒体、发 DTMF |
-| SIPp（包名 sip-tester） | ua 容器 | 压测、造单条呼叫 |
+| SIPp（包名 sip-tester，Debian 12 里是 3.6.1） | ua 容器 | 压测、造单条呼叫 |
 | kamcmd | kamailio 容器 | 查注册、事务、分发状态 |
 | fs_cli | freeswitch 容器 | 查通道、抓 SIP trace、改日志级别 |
 | rtpengine-ctl | rtpengine 容器 | 查媒体会话 |
@@ -116,8 +116,12 @@ tshark -r data/call.pcap -q -z sip,stat
 RTP 流统计（判断单向/丢包最直接）：
 
 ```bash
-tshark -r data/call.pcap -q -z rtp,streams
+tshark -r data/call.pcap -q -o "rtp.heuristic_rtp:TRUE" -z rtp,streams
 ```
+
+> 只含媒体包（无 SIP/SDP）的 pcap，RTP 不会被自动解码成 RTP（显示为 `data`），
+> `rtp,streams` 会是空的。要么加 `-o "rtp.heuristic_rtp:TRUE"`，要么抓包时连 5060 一起抓，
+> 有 SDP 上下文 Wireshark 才自动识别。
 
 只看某个 Call-ID：
 
@@ -184,7 +188,7 @@ docker attach $(docker compose ps -q ua-a)
 一条经 Kamailio 到 FreeSWITCH echo 的呼叫：
 
 ```bash
-docker compose exec -T ua-a sipp -sn uac -m 1 -d 800 -nostdin \
+docker compose exec -T ua-a sipp -sf /sipp/uac_rr.xml -m 1 -d 800 -nostdin \
   172.20.0.10:5060 -s 9196
 ```
 
@@ -199,6 +203,7 @@ docker compose exec -T ua-a sipp -sn uac -r 20 -m 200 -l 50 -d 5000 \
 
 | 参数 | 含义 |
 |---|---|
+| `-sf <xml>` | 用自己的场景文件（`lab/sipp/uac_rr.xml`，挂在容器的 `/sipp`） |
 | `-sn uac` | 用内置 UAC 场景 |
 | `-r 20` | 每秒 20 通（CPS） |
 | `-m 200` | 总共 200 通 |
@@ -207,7 +212,11 @@ docker compose exec -T ua-a sipp -sn uac -r 20 -m 200 -l 50 -d 5000 \
 | `-s 9196` | 被叫号码 |
 | `-trace_msg` / `-trace_err` | 输出报文 / 错误，压测排查时加 |
 
-注意：Kamailio 侧关了鉴权，所以 `-sn uac` 能直接打通；生产压测必须带鉴权，别拿这套参数直接打真实环境。
+经过 Kamailio 的呼叫要用 `sipp/uac_rr.xml`，不能用内置的 `-sn uac`：内置场景发 ACK/BYE 时不带 Route，
+Request-URI 也不换成 FreeSWITCH 的 Contact，这两条请求会被 Kamailio 回 `404 Not here`（INVITE 本身是通的）。
+直连 FreeSWITCH、中间没有代理时，内置场景才能用。
+
+注意：Kamailio 侧关了鉴权，所以 SIPp 不用带鉴权就能打通；生产压测必须带鉴权，别拿这套参数直接打真实环境。
 
 ---
 
@@ -241,15 +250,22 @@ docker compose exec -T freeswitch sh -c 'fs_cli -x "sofia status profile interna
 docker compose exec -T freeswitch sh -c 'fs_cli -x "uuid_dump <uuid>"'
 ```
 
-排障时最有用的两个：
+排障时最有用的两个动作——但注意**这个 FS 镜像往 `docker logs` 只写 WARNING 及以上**，
+`fs_cli -x "..."` 单条命令也只返回命令自己的输出；要看 INFO/NOTICE 级的运行日志和
+SIP trace，必须开一个**常驻的 ESL 会话**，在里面调日志级别和 siptrace，输出会持续
+打在这个会话的终端上：
 
 ```bash
-# 打开 SIP trace，FS 会把收发的报文打到日志
-docker compose exec -T freeswitch sh -c 'fs_cli -x "sofia profile internal siptrace on"'
-
-# 临时提高日志级别（记得改回去）
-docker compose exec -T freeswitch sh -c 'fs_cli -x "fsctl loglevel debug"'
+# 开 ESL 会话（-i 保持交互；把输出存文件就把 stdin 喂进去）
+( printf '/log 7\nsofia global siptrace on\n'; sleep 60 ) \
+  | docker compose exec -T freeswitch fs_cli > /tmp/fs.log 2>&1
+# 用完改回去
+docker compose exec -T freeswitch sh -c 'fs_cli -x "fsctl loglevel warn"'  # 或直接断开会话
 ```
+
+`/log 7` 是 console 命令，参数顺序和 `fsctl loglevel` 的坑不一样；**不要**在脚本里用
+`fs_cli -x "fsctl loglevel debug"` 单独调级别——镜像里这个命令对运行日志的生效路径
+不可靠，且 docker logs 的输出级别不受它控制（那是日志驱动/进程启动时的重定向决定的）。
 
 改完拨号方案/ACL 后：
 

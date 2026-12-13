@@ -14,6 +14,10 @@ audio_level		no
 ausrc_srate		48000
 ausrc_channels		2
 
+# 模块目录（Debian 的 baresip-core 装在这里）。1.0.0 不写这个键时按当前目录找模块，
+# 日志里是一串 "./xxx.so: cannot open shared object file"，而 baresip 照样显示 ready。
+module_path		/usr/lib/baresip/modules
+
 # 界面：stdio 读键盘，menu 提供 /dial /accept /hangup 等命令
 module			stdio.so
 module_app		menu.so

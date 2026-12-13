@@ -20,11 +20,11 @@
 | F1 | 单通 | natsim 丢弃单向 RTP | RTP 只有一个方向有包 |
 | F2 | 30 秒断线 | Kamailio 丢弃 ACK | 200 OK 重传、无 ACK 到达 FS |
 | F3 | 488 编解码不匹配 | Kamailio 剥离 SDP 编码 | 488 + 无共同 codec |
-| F4 | DTMF 失效 | FS 只认 INFO | IVR 收不到 `LAB_DTMF_DIGITS` |
-| F5 | 会话/中继满 503 | FS max-sessions=2 | 第二通 503 |
+| F4 | DTMF 失效 | Kamailio 剥掉 SDP 的 telephone-event | IVR 收不到 `LAB_DTMF_DIGITS` |
+| F5 | 会话/中继满 503 | FS max-sessions=2 | 第二通 503 Maximum Calls In Progress |
 | F6 | NAT 老化中途单通 | natsim 15 秒后丢入向 RTP | 通话中途单向静音 |
 | F7 | 注册掉线 | registrar 30 秒 + 丢 REGISTER | 注册表清空、呼叫 404 |
-| F8 | 证书过期 | 替换成 2020 年的证书 | TLS `certificate has expired` |
+| F8 | 证书过期 | 替换成 2020 年的证书 | TLS 握手失败（本镜像有已知问题，见 F8 节） |
 
 ---
 
@@ -53,8 +53,14 @@ docker compose cp rtpengine:/tmp/f1.pcap ./data/f1.pcap
 ```
 
 ```bash
-tshark -r data/f1.pcap -q -z rtp,streams
+tshark -r data/f1.pcap -q -o "rtp.heuristic_rtp:TRUE" -z rtp,streams
 ```
+
+> 这个 pcap 里只有媒体包、没有 SIP/SDP，Wireshark/tshark 默认**不会**把 UDP 流识别成 RTP
+> （Protocol Hierarchy 里显示为 `data`），`rtp,streams` 输出为空，看起来像"没抓到包"。
+> `-o "rtp.heuristic_rtp:TRUE"`（或对每个端口 `-d udp.port==N,rtp`）才激活 RTP 解码。
+> Wireshark 图形界面同理：菜单 Analyze → Enabled Protocols 里勾上 RTP，或者抓包时把 5060 一并抓进来
+> （有 SDP 上下文就自动识别）。
 
 判据：**同一个 SSRC 只有单向包**，或两个方向的包数差一个数量级；`sngrep` 里 SIP 交互完全正常。
 
@@ -114,11 +120,14 @@ tshark -r data/f2.pcap -Y 'sip.CSeq.method == "INVITE" || sip.CSeq.method == "AC
 
 判据（三条同时成立）：
 
-1. `200 OK` 被 FreeSWITCH **重传多次**（约 6 次以上，间隔 0.5s→1s→2s→4s）
+1. `200 OK` 被 FreeSWITCH **重传十次以上**（间隔 0.5s→1s→2s→4s 逐级翻倍）
 2. 抓包里**没有** `ACK` 到达 172.20.0.20
 3. 约 32 秒（64 × T1）后 FS 发 `BYE`，或直接拆链
 
-FreeSWITCH 日志（`docker compose logs freeswitch`）里该通话的挂机原因通常是 `NORMAL_TEMPORARY_FAILURE` 或 `RECOVERY_ON_TIMER_EXPIRE`（随版本略有差异）。
+FreeSWITCH 的挂机原因（`docker compose logs freeswitch`，或 ESL 会话里 `show channels` 后看
+`uuid_dump`）该通话通常是 `NORMAL_UNSPECIFIED`/`RECOVERY_ON_TIMER_EXPIRE`（随版本略有差异）。
+注意这个镜像的 `docker logs` 只有 WARNING 及以上，看不到 INFO 级的挂机细节，要完整日志走
+fs_cli 的 ESL 会话（docs/03 第 8 节）。
 
 ### 修复
 
@@ -147,11 +156,15 @@ FreeSWITCH 日志（`docker compose logs freeswitch`）里该通话的挂机原�
 ./faults/fault.sh f3 on
 ```
 
-Kamailio 在送 FreeSWITCH 前把 SDP 里的编码全部剥掉：
+Kamailio 在送 FreeSWITCH 前把 SDP 里的编码全部剥掉（`kamailio.cfg` 里带 `#FAULT_F3#` 标记的行被去掉注释）：
 
 ```
 sdp_remove_codecs_by_name("PCMU,PCMA,G722,opus,telephone-event");
+msg_apply_changes();      # 必须紧跟：sdpops 的改动先挂在修改队列里，
+                          # 不应用的话后面的 rtpengine_manage 重写 SDP 时会把结果覆盖回去
 ```
+
+配置改动后 Kamailio 会重启一次，fault.sh 会等 dispatcher 和注册表就绪再返回，等几秒再拨号。
 
 然后 `/dial 1002` 或 `/dial 6000`。
 
@@ -195,9 +208,12 @@ docker compose logs --tail=50 freeswitch | grep -i codec
 ./faults/fault.sh f4 on
 ```
 
-把 FreeSWITCH internal profile 的 `dtmf-type` 改成 `info`，而 baresip 默认发 RFC2833。
+Kamailio 在送 FreeSWITCH 的 INVITE 里把 SDP 的 `telephone-event` 属性剥掉（`#FAULT_F4#` 标记行去掉注释），
+模拟 SBC / 转码节点不透传 RFC2833：双方协商不上 RFC2833，baresip 的按键事件包没人消费，
+IVR 收不到任何 DTMF。
 
-然后：
+> 早期版本的做法是改 FS internal profile 的 `dtmf-type=info`，但实测造不出故障：只要对端 SDP 里有
+> `telephone-event`，FS 就强制协商并接收 RFC2833，`dtmf-type` 只决定 FS **外发** DTMF 的方式。
 
 ```bash
 # ua-a
@@ -216,13 +232,15 @@ docker compose logs --tail=100 freeswitch | grep LAB_DTMF_DIGITS
 - 故障态：日志里 `LAB_DTMF_DIGITS=` 为空，或根本没有这行（`play_and_get_digits` 超时）
 - 正常态：`LAB_DTMF_DIGITS=12`
 
-抓包看 RTP 事件包（PT=101）：
+抓包看协商结果（故障态 INVITE 的 SDP 里没有 `a=rtpmap:101 telephone-event`，
+RTP 里也就不会有 PT=101 的事件包）：
 
 ```bash
 docker compose exec -T rtpengine tcpdump -i any -s0 -w /tmp/f4.pcap 'udp portrange 30000-30100'
 ```
 
-Wireshark 里 `Telephony → RTP → Show All Streams`，事件包存在但 FS 没消费，说明是**解析方式**不匹配，不是没收到。
+Wireshark 里 `Telephony → RTP → Show All Streams`：正常态事件包（PT=101）一串，
+故障态完全没有——这是**协商失败**，不是"收到了但解析不了"（那是另一种生产故障）。
 
 ### 修复
 
@@ -263,7 +281,16 @@ docker compose logs --tail=100 freeswitch | grep -iE "max.sessions|503"
 docker compose exec -T freeswitch sh -c 'fs_cli -x "show channels count"'
 ```
 
-判据：第二通 INVITE 收到 `503`；FS 日志出现 `Maximum sessions exceeded`；`show channels count` 已到上限。
+判据：
+
+- 第二通 INVITE 收到 `503 Maximum Calls In Progress`（FS 回的原文，带 `Retry-After: 300`）。
+  Kamailio 的 tm 默认会把上游 503 改写成 500 再转给主叫，本实验的 cfg 里已用
+  `modparam("tm", "remap_503_500", 0)` 关掉，否则你看到的是 500，判据就变了
+- FS 日志出现 `Over Session Limit!` / `Maximum sessions exceeded`（镜像里这行是 CRIT 级，docker logs 能看到）
+- `show channels count` 已到上限
+- dispatcher 里 FS 保持 `AP`：OPTIONS 探测收到 503 也算活着（cfg 里配了
+  `ds_ping_reply_codes code=503`；不配的话 FS 满载时连探测的 OPTIONS 都回 503，
+  dispatcher 会把 FS 摘掉，故障现象就变成"Kamailio 直接回 503 No FreeSWITCH Available"，混进第二个根因）
 
 ### 修复
 
@@ -320,8 +347,10 @@ docker compose exec -T ua-b tcpdump -i any -n 'udp and not port 5060'
 ./faults/fault.sh f6 off
 ```
 
-修复后**当前这通电话不会自动恢复**（映射已丢），需要重新呼叫验证——这正是生产现象：
-NAT 超时后要么靠 keepalive 预防，要么靠 re-INVITE 恢复。
+修复后**当前这通电话立刻恢复声音**（实测 `f6 off` 后 RTP 马上双向）——这和真 NAT 表项失效
+不完全一样：这里是丢包规则被删了，rtpengine 还持有双方的媒体地址；真 NAT 映射没了之后
+中间设备不知道往哪转发，靠 re-INVITE 重新协商才能恢复。所以生产里对应动作是
+keepalive 预防 + re-INVITE 恢复，本实验演示的是"中途单通 + 信令正常"的现象本身。
 
 ### 生产对应
 
@@ -358,7 +387,7 @@ NAT 超时后要么靠 keepalive 预防，要么靠 re-INVITE 恢复。
 docker compose exec -T kamailio kamcmd ul.dump | grep -c Contacts
 
 # 呼叫返回 404
-docker compose exec -T ua-a sipp -sn uac -m 1 -d 500 172.20.0.10:5060 -s 1002
+docker compose exec -T ua-a sipp -sf /sipp/uac_rr.xml -m 1 -d 500 172.20.0.10:5060 -s 1002
 ```
 
 判据：
@@ -397,6 +426,14 @@ docker compose exec -T ua-a sipp -sn uac -m 1 -d 500 172.20.0.10:5060 -s 1002
 ```
 
 把 Kamailio 的证书换成用 `faketime` 生成的、有效期在 2020 年的证书。
+
+> **本实验镜像的已知问题**：safarov 镜像里的 Kamailio 5.8.8 + OpenSSL 3.0 组合，TLS 监听
+> 对**任何**证书都在握手阶段就失败（`no suitable signature algorithm` / alert 80），证书
+> 有没有过期都到不了校验那一步；同一个容器里用 `openssl s_server` 挂同一份证书是好的，
+> 说明问题在 Kamailio 的 TLS 模块和这个 OpenSSL 的算法协商上，不是证书本身。
+> 所以下面"判定"里的 openssl 判据在这套环境里演示不出来（客户端看到的都是握手失败，
+> 区分不了是证书过期还是 TLS 栈坏了）。要用这个实验，得换 Kamailio 镜像/版本，
+> 或者把判定动作放到独立的 openssl `s_server` 上演示。fault.sh 的注入/恢复（f8 on/off）本身是完好的。
 
 ### 判定
 

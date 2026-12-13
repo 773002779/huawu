@@ -45,6 +45,8 @@ services:
     cap_add:
       - SYS_NICE
     volumes:
+      # 整份替换 vars.xml：只把 external_sip_ip / external_rtp_ip 从 STUN 改成本机地址（见该文件开头）
+      - ./freeswitch/vars.xml:${FS_CONF:-/etc/freeswitch}/vars.xml:ro,z
       - ./freeswitch/event_socket.conf.xml:${FS_CONF:-/etc/freeswitch}/autoload_configs/event_socket.conf.xml:ro,z
       - ./freeswitch/acl.conf.xml:${FS_CONF:-/etc/freeswitch}/autoload_configs/acl.conf.xml:ro,z
       - ./freeswitch/public.xml:${FS_CONF:-/etc/freeswitch}/dialplan/public.xml:ro,z
@@ -81,6 +83,8 @@ services:
     hostname: ua-a
     volumes:
       - ./ua/accounts-a:/etc/baresip/accounts:ro
+      # SIPp 场景（verify.sh 和 docs/03 用的 uac_rr.xml）：挂目录，改场景不用重建镜像
+      - ./sipp:/sipp:ro,z
     stdin_open: true
     tty: true
     command: ["baresip", "-f", "/etc/baresip"]
@@ -97,6 +101,7 @@ services:
     hostname: ua-b
     volumes:
       - ./ua/accounts-b:/etc/baresip/accounts:ro
+      - ./sipp:/sipp:ro,z
     stdin_open: true
     tty: true
     cap_add:

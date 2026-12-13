@@ -1,9 +1,11 @@
 <!--
   实验用拨号方案，挂到 public context 里（由 public.xml include 进来）。
+  6000 是 DTMF 测试 IVR。9196 是 echo，用来验证媒体（vanilla 的 9196 在 default context 里，
+  从 Kamailio 进来的呼叫到不了，所以这里自己写一个）。
   1000-8999 交给 Kamailio 找被叫（FreeSWITCH 作为 B2BUA 回呼 Kamailio）。
-  6000 是 DTMF 测试 IVR。
-  9196 是 echo，用来验证媒体。vanilla 的 9196 在 default context 里，
-  从 Kamailio 进来的呼叫到不了，所以这里自己写一个。
+
+  FreeSWITCH 取书写顺序上第一个匹配的 extension，所以业务号码必须排在 1000-8999 前面：
+  6000 落在这个范围里，排在后面会被回呼给 Kamailio，注册表里没有 6000，主叫听到 404。
 -->
 <include>
 
@@ -14,23 +16,27 @@
     </condition>
   </extension>
 
+  <extension name="lab_dtmf_ivr">
+    <condition field="destination_number" expression="^6000$">
+      <action application="answer"/>
+      <action application="sleep" data="300"/>
+      <!-- 参数顺序：min max tries timeout 终止键 提示音 输入错误时的放音 变量名 正则 数字间超时。
+           第 7 个参数（错误放音）不能省：少了它 "digits" 会被当成音频文件名、变量名变成 "\d+"。 -->
+      <action application="play_and_get_digits"
+              data="1 4 1 6000 # tone_stream://%(250,0,440) silence_stream://50 digits \d+ 4000"/>
+      <!-- 用 WARNING 而不是 INFO：这个镜像的 FreeSWITCH 往 docker logs 只写 WARNING 及以上，
+           INFO 级的在 docker compose logs freeswitch 里看不到 -->
+      <action application="log" data="WARNING LAB_DTMF_DIGITS=${digits}"/>
+      <action application="playback" data="tone_stream://%(300,100,880)"/>
+      <action application="hangup"/>
+    </condition>
+  </extension>
+
   <extension name="lab_to_kamailio">
     <condition field="destination_number" expression="^([1-8]\d{3})$">
       <action application="set" data="hangup_after_bridge=true"/>
       <action application="set" data="continue_on_fail=true"/>
       <action application="bridge" data="sofia/internal/$1@172.20.0.10:5060"/>
-    </condition>
-  </extension>
-
-  <extension name="lab_dtmf_ivr">
-    <condition field="destination_number" expression="^6000$">
-      <action application="answer"/>
-      <action application="sleep" data="300"/>
-      <action application="play_and_get_digits"
-              data="1 4 1 6000 # tone_stream://%(250,0,440) digits \d+ 4000"/>
-      <action application="log" data="INFO LAB_DTMF_DIGITS=${digits}"/>
-      <action application="playback" data="tone_stream://%(300,100,880)"/>
-      <action application="hangup"/>
     </condition>
   </extension>
 

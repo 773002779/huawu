@@ -11,6 +11,7 @@ Kamailio + FreeSWITCH + RTPengine 实验环境，目标是**复现生产故障�
 | [docs/01-lab-setup.md](docs/01-lab-setup.md) | 拓扑、地址规划、启动、验收、首次排错 | 第一次搭环境 |
 | [docs/02-fault-injection.md](docs/02-fault-injection.md) | 8 类高频故障的构造方法、抓包判据、修复配置 | 每周练 2 个 |
 | [docs/03-toolchain.md](docs/03-toolchain.md) | sngrep / tcpdump / tshark / SIPp / fs_cli / kamcmd 用法 | 排障前扫一遍 |
+| [docs/04-f1-walkthrough.md](docs/04-f1-walkthrough.md) | 整体网络流转拓扑 + F1 单通全流程排障演练 | 想练完整排障动作时 |
 
 ## 5 分钟起步
 
@@ -47,8 +48,9 @@ docs/                 三份文档
 lab/
   docker-compose.yml  全栈编排
   kamailio/           Kamailio 配置（打进镜像）
-  freeswitch/         覆盖挂载进 FS 的 4 个配置文件
+  freeswitch/         覆盖挂载进 FS 的 5 个配置文件
   ua/                 baresip 客户端配置
+  sipp/               SIPp 场景文件（挂进 ua 容器）
   faults/fault.sh     8 类故障一键开关
   verify.sh           环境验收脚本
 ```
@@ -57,6 +59,7 @@ lab/
 
 1. **这是实验环境**：Kamailio 关闭了鉴权，目的是让故障构造简单、报文干净。
    生产必须开鉴权：`auth_db` + `subscriber` 表，`REGISTER` 和 `INVITE` 都走 `auth_check`。
-2. **镜像和版本会漂移**：FreeSWITCH 用的是社区镜像，只读覆盖挂载 4 个配置文件来适配；
-   其余组件都来自 Debian 12 官方仓库，版本可复现。
+2. **镜像和版本会漂移**：FreeSWITCH 用的是社区镜像（safarov/freeswitch:1.10.12），只读覆盖挂载 5 个配置文件来适配；
+   其余组件都来自 Debian 12 官方仓库，版本可复现。这个 FS 镜像往 `docker logs` 只输出 WARNING 及以上，
+   看 INFO/DEBUG 日志要走 fs_cli 的 ESL 会话（docs/03 第 8 节）。
 3. **抓包含个人信息**：号码、IP、SDP 都算个人数据。实验 pcap 不要外发，生产抓包要先审批、脱敏、限期删除。
