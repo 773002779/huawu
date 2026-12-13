@@ -58,7 +58,7 @@ services:
 
   # ---------------- 业务：FreeSWITCH（B2BUA + IVR） ----------------
   freeswitch:
-    image: ${FS_IMAGE:-safarov/freeswitch:1.10.11}
+    image: ${FS_IMAGE:-safarov/freeswitch:1.10.12}
     volumes:
       - ./freeswitch/01_lab.xml:${FS_CONF:-/usr/local/freeswitch/conf}/dialplan/default/01_lab.xml:ro
       - ./freeswitch/event_socket.conf.xml:${FS_CONF:-/usr/local/freeswitch/conf}/autoload_configs/event_socket.conf.xml:ro
