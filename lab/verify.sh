@@ -40,10 +40,14 @@ else
 fi
 
 step "端到端呼叫（SIPp 打 9196 echo，经 Kamailio -> FreeSWITCH）"
-if $DC exec -T ua-a sipp -sn uac -m 1 -d 800 -nostdin 172.20.0.10:5060 -s 9196 >/tmp/sipp.out 2>&1; then
+# -trace_err 把"意外收到的报文"写进容器当前目录的 uac_<pid>_errors.log：呼叫被谁拒绝、什么原因，就看它
+$DC exec -T ua-a sh -c 'rm -f uac_*_errors.log' 2>/dev/null
+if $DC exec -T ua-a sipp -sn uac -m 1 -d 800 -nostdin -trace_err 172.20.0.10:5060 -s 9196 >/tmp/sipp.out 2>&1; then
   ok "9196 echo 呼叫成功"
 else
   bad "9196 echo 呼叫失败，看 /tmp/sipp.out 或 docs/01 的排错章节"
+  echo "         ---- SIPp 收到的意外报文（谁拒绝的、什么原因）----"
+  $DC exec -T ua-a sh -c 'sed -n "1,40p" uac_*_errors.log 2>/dev/null' | sed 's/^/         /'
   tail -20 /tmp/sipp.out 2>/dev/null | sed 's/^/         /'
 fi
 

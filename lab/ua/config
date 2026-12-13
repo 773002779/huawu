@@ -1,7 +1,28 @@
-# baresip 实验配置：容器里没有声卡，用 ausine 产生 1kHz 测试音、aufile 写文件
+# baresip 实验配置（Debian 12 自带的 baresip 是 1.0.0）
+# 容器里没有声卡：ausine 产生 1kHz 测试音当音源，播放端用 ALSA 的 null 设备直接丢弃。
+# 判断"有没有声音"看 RTP 有没有双向包，比"听"更可靠。
+#
+# 注意：1.0.0 的账号由 account.so 模块读入，/dial /accept 等命令由 stdio.so + menu.so 提供。
+# 这些 module 行一行都不写的话 baresip 照样起来，但一个 REGISTER 都不会发。
 sip_listen		0.0.0.0:5060
-audio_player		aufile,/tmp/ua-play.wav
-audio_source		ausine,1000
-audio_alert		aufile,/tmp/ua-alert.wav
 call_max_calls		4
+
+audio_player		alsa,null
+audio_source		ausine,1000
+audio_alert		alsa,null
 audio_level		no
+ausrc_srate		48000
+ausrc_channels		2
+
+# 界面：stdio 读键盘，menu 提供 /dial /accept /hangup 等命令
+module			stdio.so
+module_app		menu.so
+
+# 音频：PCMU/PCMA、正弦波音源、ALSA 播放端
+module			g711.so
+module			ausine.so
+module			alsa.so
+
+# uuid.so 生成 /etc/baresip/uuid；account.so 读入 accounts 文件并发 REGISTER
+module_tmp		uuid.so
+module_tmp		account.so

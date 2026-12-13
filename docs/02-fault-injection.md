@@ -202,9 +202,9 @@ docker compose logs --tail=50 freeswitch | grep -i codec
 ```bash
 # ua-a
 /dial 6000
-# 听到提示音后
-/dtmf 1
-/dtmf 2
+# 听到提示音后，直接按数字键发 DTMF（baresip 1.0.0 没有 /dtmf 命令，不用回车）
+1
+2
 ```
 
 ### 判定

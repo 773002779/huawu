@@ -170,9 +170,8 @@ docker attach $(docker compose ps -q ua-a)
 | `/dial 1002` | 呼叫 |
 | `/accept` | 接听 |
 | `/hangup` | 挂断 |
-| `/dtmf 123` | 发送 RFC2833 按键 |
+| 数字键、`*`、`#`；`/sndcode 123` | 通话中发 DTMF（1.0.0 没有 `/dtmf` 命令） |
 | `/ausrc ausine` | 用内置 1 kHz 音源（默认） |
-| `/auplay aufile,/tmp/x.wav` | 把收到的音频写到文件 |
 | `/reginfo` | 看注册状态 |
 | `/quit` | 退出（容器自动重启） |
 

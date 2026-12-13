@@ -118,7 +118,7 @@ lab/
 │  ├─ public.xml               接管 public context（去掉 vanilla 对 1000-1019 的截流）
 │  └─ 01_lab.xml               拨号方案（1000-8999 回呼 Kamailio / 6000 IVR / 9196 echo）
 ├─ ua/
-│  ├─ config                   baresip 无声卡配置（ausine/aufile）
+│  ├─ config                   baresip 无声卡配置（ausine 音源 + ALSA null 播放端；module 行不能少）
 │  ├─ accounts-a               1001
 │  └─ accounts-b               1002
 ├─ faults/fault.sh
@@ -186,14 +186,17 @@ docker attach $(docker compose ps -q ua-b)
 | `/dial 1002` | 呼叫 |
 | `/accept` | 接听 |
 | `/hangup` | 挂断 |
-| `/dtmf 1` | 发送 RFC2833 按键 |
+| 数字键、`*`、`#` | 通话中直接按键发 DTMF（1.0.0 没有 `/dtmf` 命令；`/sndcode 12` 可连发） |
 | `/ausrc ausine` | 切到内置 1kHz 音源（默认已配） |
+| `/reginfo` | 看注册状态 |
 | `/quit` | 退出（容器会自动重启） |
 
 退出 attach 但保留容器：`Ctrl-P` 然后 `Ctrl-Q`。
 
-> 容器里没有声卡，所以 baresip 用 `ausine` 产生 1 kHz 测试音、`aufile` 把收听到的音频写到
-> `/tmp/ua-play.wav`。判断"有没有声音"看 RTP 有没有双向包，比"听"更可靠。
+> 容器里没有声卡：baresip 用 `ausine` 产生 1 kHz 测试音当音源，播放端用 ALSA 的 `null` 设备把收到的
+> 音频直接丢掉。判断"有没有声音"看 RTP 有没有双向包，比"听"更可靠。
+> 账号是 `account.so` 模块读进来的，所以 `ua/config` 里的 `module` 行不能删——少了它 baresip 照样
+> 起来，但一个 REGISTER 都不会发。
 
 ---
 
@@ -224,6 +227,8 @@ docker compose exec -T kamailio   sngrep -d eth0          # 实时看呼叫流
 |---|---|---|
 | freeswitch 显示 unhealthy | ESL 没监听：`FS_CONF` 不是 `/etc/freeswitch`，挂载的配置没被读到 | 按第 5 节「确认 FreeSWITCH 是 healthy」排查，改完 `docker compose up -d --force-recreate freeswitch` |
 | Kamailio 转给 FreeSWITCH 的呼叫收到 407 | `acl.conf.xml` 没生效，`domains` 列表不存在，FS 回退到摘要鉴权 | `docker compose exec -T freeswitch fs_cli -x "acl 172.20.0.10 domains"` 应返回 `true`；`docker compose logs freeswitch \| grep "Rejected by acl"` |
+| `verify.sh` 的 9196 echo 呼叫失败 | 看脚本打印的「意外报文」：`407` 是 `acl.conf.xml` 没生效，`404` 是 `01_lab.xml` 没进 public context，`503` 多半是 Kamailio 分发不到 FS | 同上一行查 ACL；`docker compose exec -T kamailio kamcmd dispatcher.list` 里 FS 应为 `AP` |
+| 注册数为 0 | baresip 没读到账号：`ua/config` 缺 `module_tmp account.so`，或镜像没按新配置重建（config 是打进镜像的） | `docker compose logs ua-a \| grep -i populated` 应有 `Populated 1 account`；改完配置执行 `docker compose build ua-a ua-b && docker compose up -d --force-recreate ua-a ua-b` |
 | kamailio 退出，日志 `cannot open ... .so` | 模块包缺失（rtpengine） | 确认镜像按当前 Dockerfile 重新构建；或 `apt-get install kamailio-extra-modules` |
 | kamailio 退出，日志 `bind: Address already in use` | 宿主 5060 被占用 | `ss -lunp \| grep 5060`，停掉占用或改映射端口 |
 | ua-a 起不来 | baresip 音频模块缺失 | `docker compose logs ua-a`，改 `ua/config` 的 `audio_*` |
