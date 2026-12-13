@@ -27,7 +27,7 @@ step "FreeSWITCH"
 if $DC exec -T freeswitch sh -c 'command -v fs_cli >/dev/null 2>&1 || test -x /usr/local/freeswitch/bin/fs_cli'; then
   ok "fs_cli 存在"
 else
-  bad "fs_cli 不存在，检查 FS_CONF / 镜像"
+  bad "fs_cli 不存在（镜像不对？）"
 fi
 CALLS=$($DC exec -T freeswitch sh -c 'if command -v fs_cli >/dev/null 2>&1; then fs_cli -x "show calls count"; else /usr/local/freeswitch/bin/fs_cli -x "show calls count"; fi' 2>/dev/null || true)
 if [ -n "$CALLS" ]; then ok "ESL 可查询（show calls count 有输出）"; else bad "ESL 查询失败"; fi

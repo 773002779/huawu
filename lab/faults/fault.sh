@@ -21,7 +21,7 @@ else
 fi
 
 if [ -f .env ]; then set -a; . ./.env; set +a; fi
-FS_CONF="${FS_CONF:-/usr/local/freeswitch/conf}"
+FS_CONF="${FS_CONF:-/etc/freeswitch}"
 KAM_CFG="/etc/kamailio/kamailio.cfg"
 
 kam() { $DC exec -T kamailio "$@"; }

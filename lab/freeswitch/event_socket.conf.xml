@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  ESL（Event Socket）监听 0.0.0.0，容器外也能用 fs_cli 连进来。
+  ESL（Event Socket）监听 0.0.0.0:8021。
+  镜像自带的 listen-ip 是 ::，容器里没有 IPv6 会绑不上
+  （Cannot get information about IP address ::），所以这里显式写 0.0.0.0。
+  没配 apply-inbound-acl 时只放行 127.0.0.1（loopback.auto），
+  用 docker compose exec freeswitch fs_cli 来查。
   生产环境请改强密码，并用 ACL/防火墙限制来源。
 -->
 <configuration name="event_socket.conf" description="Socket Client">

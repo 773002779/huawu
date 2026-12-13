@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   实验网段放行。如果你改了 compose 里的子网，这里同步改。
+
+  列表名必须是 domains：internal profile 用 apply-inbound-acl=domains 判断
+  哪些来源 IP 的 INVITE 免摘要鉴权。这份文件整份替换了镜像自带的 acl.conf.xml，
+  所以 vanilla 的 domains 列表要在这里原样保留，再追加实验网段。
 -->
 <configuration name="acl.conf" description="Network Lists">
   <network-lists>
-    <list name="lan" default="allow">
+    <list name="domains" default="deny">
+      <node type="allow" domain="$${domain}"/>
       <node type="allow" cidr="127.0.0.1/32"/>
       <node type="allow" cidr="172.20.0.0/16"/>
       <node type="allow" cidr="172.21.0.0/16"/>

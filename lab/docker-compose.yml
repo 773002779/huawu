@@ -36,12 +36,19 @@ services:
     restart: unless-stopped
 
   # ---------------- 业务：FreeSWITCH（B2BUA + IVR） ----------------
+  # 镜像里没有现成的 /etc/freeswitch：入口脚本每次新建容器都把 vanilla 配置
+  # cp -f 覆盖进 /etc/freeswitch 再启动。挂载的文件必须带 :ro，否则会被覆盖回原样；
+  # 带上 :z 是为了 SELinux 开着时容器也能读。
   freeswitch:
     image: ${FS_IMAGE:-safarov/freeswitch:1.10.12}
+    # 启动时会尝试 SCHED_FIFO 实时调度并提高 nice 值，缺 SYS_NICE 会报两行 ERROR（不致命）
+    cap_add:
+      - SYS_NICE
     volumes:
-      - ./freeswitch/01_lab.xml:${FS_CONF:-/usr/local/freeswitch/conf}/dialplan/default/01_lab.xml:ro
-      - ./freeswitch/event_socket.conf.xml:${FS_CONF:-/usr/local/freeswitch/conf}/autoload_configs/event_socket.conf.xml:ro
-      - ./freeswitch/acl.conf.xml:${FS_CONF:-/usr/local/freeswitch/conf}/autoload_configs/acl.conf.xml:ro
+      - ./freeswitch/event_socket.conf.xml:${FS_CONF:-/etc/freeswitch}/autoload_configs/event_socket.conf.xml:ro,z
+      - ./freeswitch/acl.conf.xml:${FS_CONF:-/etc/freeswitch}/autoload_configs/acl.conf.xml:ro,z
+      - ./freeswitch/public.xml:${FS_CONF:-/etc/freeswitch}/dialplan/public.xml:ro,z
+      - ./freeswitch/01_lab.xml:${FS_CONF:-/etc/freeswitch}/dialplan/public/01_lab.xml:ro,z
     networks:
       sig:
         ipv4_address: 172.20.0.20

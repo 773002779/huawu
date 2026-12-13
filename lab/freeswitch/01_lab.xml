@@ -1,11 +1,18 @@
-<?xml version="1.0" encoding="UTF-8"?>
 <!--
-  实验用拨号方案，挂到 default context 里。
+  实验用拨号方案，挂到 public context 里（由 public.xml include 进来）。
   1000-8999 交给 Kamailio 找被叫（FreeSWITCH 作为 B2BUA 回呼 Kamailio）。
   6000 是 DTMF 测试 IVR。
-  9196 用 FreeSWITCH 自带的 echo 测试媒体。
+  9196 是 echo，用来验证媒体。vanilla 的 9196 在 default context 里，
+  从 Kamailio 进来的呼叫到不了，所以这里自己写一个。
 -->
 <include>
+
+  <extension name="lab_echo">
+    <condition field="destination_number" expression="^9196$">
+      <action application="answer"/>
+      <action application="echo"/>
+    </condition>
+  </extension>
 
   <extension name="lab_to_kamailio">
     <condition field="destination_number" expression="^([1-8]\d{3})$">

@@ -16,7 +16,7 @@ Kamailio + FreeSWITCH + RTPengine 实验环境，目标是**复现生产故障�
 
 ```bash
 cd lab
-cp .env.example .env          # 按需改 FS_CONF / FS_IMAGE
+cp .env.example .env          # 一般不用改；换 FreeSWITCH 镜像时才动 FS_IMAGE / FS_CONF
 docker compose build
 docker compose up -d
 docker compose ps
@@ -47,7 +47,7 @@ docs/                 三份文档
 lab/
   docker-compose.yml  全栈编排
   kamailio/           Kamailio 配置（打进镜像）
-  freeswitch/         挂载进 FS 的 3 个小配置文件
+  freeswitch/         覆盖挂载进 FS 的 4 个配置文件
   ua/                 baresip 客户端配置
   faults/fault.sh     8 类故障一键开关
   verify.sh           环境验收脚本
@@ -57,6 +57,6 @@ lab/
 
 1. **这是实验环境**：Kamailio 关闭了鉴权，目的是让故障构造简单、报文干净。
    生产必须开鉴权：`auth_db` + `subscriber` 表，`REGISTER` 和 `INVITE` 都走 `auth_check`。
-2. **镜像和版本会漂移**：FreeSWITCH 用的是社区镜像，配置目录用 `FS_CONF` 适配；
+2. **镜像和版本会漂移**：FreeSWITCH 用的是社区镜像，只读覆盖挂载 4 个配置文件来适配；
    其余组件都来自 Debian 12 官方仓库，版本可复现。
 3. **抓包含个人信息**：号码、IP、SDP 都算个人数据。实验 pcap 不要外发，生产抓包要先审批、脱敏、限期删除。

@@ -1,0 +1,13 @@
+<include>
+  <!--
+    实验环境整份替换 vanilla 的 dialplan/public.xml。
+
+    Kamailio 转来的呼叫在 internal profile 上被 domains ACL 放行、不做摘要鉴权，
+    落在 profile 的 context=public。vanilla 的 public.xml 会先把 1000-1019
+    transfer 到 default context 去找本地注册用户，实验用的 1001/1002 就被截走了；
+    而且它的 include 排在最后，靠插入文件抢不到前面。所以只留一个空壳 context。
+  -->
+  <context name="public">
+    <X-PRE-PROCESS cmd="include" data="public/*.xml"/>
+  </context>
+</include>

@@ -56,6 +56,9 @@ A 拨 1002:
 
 Kamailio 的 `$si == 172.20.0.20` 分支是防环的关键：来自 FS 的 INVITE 只查注册位置，不再送回 FS。
 
+Kamailio 送进 FS 的呼叫被 `domains` ACL 放行（不做摘要鉴权），落在 `public` context；
+`lab/freeswitch/` 下挂载的 4 个文件就是为这条路径服务的。
+
 ---
 
 ## 3. 前置条件
@@ -86,7 +89,8 @@ CentOS 7 已 EOL，不再建议在其上装业务软件，但作为 Docker 宿�
 sudo curl -L https://github.com/docker/compose/releases/download/v2.24.6/docker-compose-linux-x86_64 \
   -o /usr/local/bin/docker-compose && sudo chmod +x /usr/local/bin/docker-compose
 docker-compose version
-# 3) SELinux 会拦 bind mount，实验环境直接关掉
+# 3) SELinux 开着时容器读不到宿主机文件；compose 里的挂载已带 :z，一般不用关。
+#    容器日志里真出现 Permission denied 再执行
 sudo setenforce 0
 ```
 
@@ -108,10 +112,11 @@ lab/
 ├─ kamailio/
 │  ├─ kamailio.cfg             注册 + 分发 + rtpengine
 │  └─ dispatcher.list          指向 FreeSWITCH
-├─ freeswitch/
-│  ├─ 01_lab.xml               拨号方案（1000-8999 / 6000 IVR）
-│  ├─ event_socket.conf.xml    ESL 监听 0.0.0.0:8021
-│  └─ acl.conf.xml             实验网段放行
+├─ freeswitch/                 覆盖挂载到 /etc/freeswitch（只读），其余配置用镜像自带的
+│  ├─ event_socket.conf.xml    ESL 监听 0.0.0.0:8021（镜像默认是 ::，容器里没有 IPv6 会绑不上）
+│  ├─ acl.conf.xml             domains 列表放行实验网段：Kamailio 的 INVITE 免鉴权
+│  ├─ public.xml               接管 public context（去掉 vanilla 对 1000-1019 的截流）
+│  └─ 01_lab.xml               拨号方案（1000-8999 回呼 Kamailio / 6000 IVR / 9196 echo）
 ├─ ua/
 │  ├─ config                   baresip 无声卡配置（ausine/aufile）
 │  ├─ accounts-a               1001
@@ -133,17 +138,24 @@ docker compose up -d
 docker compose ps
 ```
 
-预期：6 个服务全部 `running`（`ua-a`/`ua-b` 显示 `Up` 即可，baresip 在前台跑）。
+预期：6 个服务全部 `running`，`freeswitch` 启动后 1 分钟内变成 `(healthy)`。
 
 ### 首次必做的两个确认
 
-**确认 FreeSWITCH 配置路径**。社区镜像可能是 `/usr/local/freeswitch/conf`，也可能是 `/etc/freeswitch`：
+**确认 FreeSWITCH 是 healthy**。镜像的健康检查是在容器里跑 `fs_cli -x status`，它只依赖一件事：
+ESL（8021）在监听，也就是我们挂载的 `event_socket.conf.xml` 被读到了。
 
 ```bash
-docker compose exec -T freeswitch sh -c 'ls -d /usr/local/freeswitch/conf 2>/dev/null; ls -d /etc/freeswitch 2>/dev/null'
+docker compose logs freeswitch | grep -E "event_socket|can't create"
+docker compose exec -T freeswitch fs_cli -x status        # 期望以 UP 开头
 ```
 
-哪个存在就把 `.env` 里的 `FS_CONF` 改成哪个，然后 `docker compose up -d --force-recreate freeswitch`。
+- 日志里有 `Cannot get information about IP address ::`：读到的是镜像自带的
+  `event_socket.conf.xml`（listen-ip 是 `::`，容器里没有 IPv6）。说明挂载没生效：
+  `.env` 里的 `FS_CONF` 不是 `/etc/freeswitch`，或者文件没同步到虚拟机。
+- 新建容器时日志里有 4 行 `cp: can't create '/etc/freeswitch/...': Read-only file system`：正常。
+  入口脚本每次新建容器都会把 vanilla 配置 `cp -f` 到 `/etc/freeswitch`，
+  我们只读挂载的 4 个文件它覆盖不动（`docker restart` 不重新复制，就没有这几行）。
 
 **确认 Kamailio 模块齐全**：
 
@@ -210,7 +222,8 @@ docker compose exec -T kamailio   sngrep -d eth0          # 实时看呼叫流
 
 | 现象 | 最可能原因 | 处理 |
 |---|---|---|
-| freeswitch 反复重启 | `FS_CONF` 路径不对，挂载点变成目录 | 按第 5 节确认路径，改 `.env` |
+| freeswitch 显示 unhealthy | ESL 没监听：`FS_CONF` 不是 `/etc/freeswitch`，挂载的配置没被读到 | 按第 5 节「确认 FreeSWITCH 是 healthy」排查，改完 `docker compose up -d --force-recreate freeswitch` |
+| Kamailio 转给 FreeSWITCH 的呼叫收到 407 | `acl.conf.xml` 没生效，`domains` 列表不存在，FS 回退到摘要鉴权 | `docker compose exec -T freeswitch fs_cli -x "acl 172.20.0.10 domains"` 应返回 `true`；`docker compose logs freeswitch \| grep "Rejected by acl"` |
 | kamailio 退出，日志 `cannot open ... .so` | 模块包缺失（rtpengine） | 确认镜像按当前 Dockerfile 重新构建；或 `apt-get install kamailio-extra-modules` |
 | kamailio 退出，日志 `bind: Address already in use` | 宿主 5060 被占用 | `ss -lunp \| grep 5060`，停掉占用或改映射端口 |
 | ua-a 起不来 | baresip 音频模块缺失 | `docker compose logs ua-a`，改 `ua/config` 的 `audio_*` |
