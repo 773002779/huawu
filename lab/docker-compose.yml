@@ -60,7 +60,7 @@ services:
       - --port-max=30100
       - --log-level=6
       - --foreground
-      - --no-fallback
+      - --table=-1
     networks:
       sig:
         ipv4_address: 172.20.0.30
