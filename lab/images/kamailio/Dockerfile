@@ -33,6 +33,6 @@ RUN apt-get update \
 COPY kamailio/kamailio.cfg     /etc/kamailio/kamailio.cfg
 COPY kamailio/dispatcher.list  /etc/kamailio/dispatcher.list
 
-EXPOSE 5060/udp 5060/tcp 5061/tcp 8080/tcp
+EXPOSE 5060/udp 5060/tcp 5061/tcp
 
 CMD ["kamailio", "-DD", "-E", "-f", "/etc/kamailio/kamailio.cfg"]

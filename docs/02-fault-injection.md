@@ -87,7 +87,7 @@ docker compose start rtpengine
 
 ### 现象
 
-接通后一切正常，**约 32 秒后自动挂断**。话单里时长固定、挂断原因看起来"莫名其妙"。
+接通后一切正常，**约 32 秒后自动挂断**。抓包看通话时长固定、发起挂断的是 FreeSWITCH，原因看起来"莫名其妙"。
 
 ### 构造
 
@@ -118,7 +118,7 @@ tshark -r data/f2.pcap -Y 'sip.CSeq.method == "INVITE" || sip.CSeq.method == "AC
 2. 抓包里**没有** `ACK` 到达 172.20.0.20
 3. 约 32 秒（64 × T1）后 FS 发 `BYE`，或直接拆链
 
-话单里 `hangup_cause` 通常是 `NORMAL_TEMPORARY_FAILURE` 或 `RECOVERY_ON_TIMER_EXPIRE`（随版本略有差异）。
+FreeSWITCH 日志（`docker compose logs freeswitch`）里该通话的挂机原因通常是 `NORMAL_TEMPORARY_FAILURE` 或 `RECOVERY_ON_TIMER_EXPIRE`（随版本略有差异）。
 
 ### 修复
 

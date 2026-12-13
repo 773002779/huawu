@@ -12,18 +12,12 @@ step() { printf "\n== %s ==\n" "$1"; }
 
 step "容器状态"
 $DC ps --format 'table {{.Service}}\t{{.Status}}' || true
-for svc in kamailio freeswitch rtpengine ua-a ua-b natsim exporter db prometheus grafana; do
+for svc in kamailio freeswitch rtpengine ua-a ua-b natsim; do
   if $DC ps --services --filter status=running | grep -qx "$svc"; then ok "$svc 运行中"; else bad "$svc 未运行"; fi
 done
 
 step "Kamailio"
 if $DC exec -T kamailio kamcmd core.version >/dev/null 2>&1; then ok "kamcmd 可用"; else bad "kamcmd 不可用"; fi
-if $DC exec -T exporter python -c \
-   "import urllib.request;urllib.request.urlopen('http://kamailio:8080/RPC',data=b'{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"core.version\"}',timeout=5)" >/dev/null 2>&1; then
-  ok "JSON-RPC /RPC 可访问"
-else
-  bad "JSON-RPC /RPC 不可访问（xhttp_rpc 模块或 8080 监听问题）"
-fi
 
 step "注册"
 REG=$($DC exec -T kamailio kamcmd ul.dump 2>/dev/null | grep -c 'Contacts' || true)
@@ -51,20 +45,6 @@ if $DC exec -T ua-a sipp -sn uac -m 1 -d 800 -nostdin 172.20.0.10:5060 -s 9196 >
 else
   bad "9196 echo 呼叫失败，看 /tmp/sipp.out 或 docs/01 的排错章节"
   tail -20 /tmp/sipp.out 2>/dev/null | sed 's/^/         /'
-fi
-
-step "导出器"
-if $DC exec -T exporter python -c \
-   "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:9101/healthz',timeout=5).read().decode().strip())" 2>/dev/null | grep -q ok; then
-  ok "/healthz 正常"
-else
-  bad "/healthz 异常"
-fi
-if $DC exec -T exporter python -c \
-   "import urllib.request;d=urllib.request.urlopen('http://127.0.0.1:9101/metrics',timeout=5).read().decode();print('fs_calls_started_total' in d or 'exporter_up' in d)" 2>/dev/null | grep -q True; then
-  ok "/metrics 有指标输出"
-else
-  bad "/metrics 无指标"
 fi
 
 step "汇总"

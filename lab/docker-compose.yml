@@ -4,32 +4,11 @@
 #   1. 不用 network_mode: host —— Windows Docker Desktop 不支持，且会丢掉多网段。
 #   2. 用两个自定义 bridge（sig / priv）模拟"平台网"和"用户私网"，
 #      natsim 容器做真 NAT（MASQUERADE），单通 / NAT 老化故障才是真实现象。
-#   3. 所有呼叫都经过 FreeSWITCH（B2BUA），这样 ESL 和话单能看到 100% 的呼叫。
+#   3. 所有呼叫都经过 FreeSWITCH（B2BUA），这样用 ESL 就能看到 100% 的呼叫。
 #
 # 端口只暴露必要的几个；其余流量都在容器网络内部。
 
 services:
-
-  # ---------------- 数据面：话单库 ----------------
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: lab
-      POSTGRES_PASSWORD: lab
-      POSTGRES_DB: lab
-      TZ: Asia/Shanghai
-    volumes:
-      - ./data/pg:/var/lib/postgresql/data
-      - ./metrics/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U lab -d lab"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-    networks:
-      sig:
-        ipv4_address: 172.20.0.43
-    restart: unless-stopped
 
   # ---------------- 信令：Kamailio（注册 + 分发 + 媒体中继控制） ----------------
   kamailio:
@@ -147,63 +126,6 @@ services:
         iptables -P FORWARD ACCEPT &&
         iptables -t nat -A POSTROUTING -s 172.21.0.0/24 -j MASQUERADE &&
         sleep infinity
-    restart: unless-stopped
-
-  # ---------------- 指标导出：ESL + Kamailio RPC + 话单入库 ----------------
-  exporter:
-    build:
-      context: .
-      dockerfile: images/exporter/Dockerfile
-    environment:
-      FS_HOST: freeswitch
-      FS_PORT: "8021"
-      FS_PASS: ClueCon
-      KAM_RPC: http://kamailio:8080/RPC
-      PG_DSN: postgresql://lab:lab@db:5432/lab
-      SCRAPE_INTERVAL: "10"
-      EXPORTER_PORT: "9101"
-      TZ: Asia/Shanghai
-    depends_on:
-      db:
-        condition: service_healthy
-      freeswitch:
-        condition: service_started
-      kamailio:
-        condition: service_started
-    networks:
-      sig:
-        ipv4_address: 172.20.0.40
-    restart: unless-stopped
-
-  # ---------------- 观测：Prometheus + Grafana ----------------
-  prometheus:
-    image: prom/prometheus:v2.53.0
-    volumes:
-      - ./metrics/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./metrics/alerts.yml:/etc/prometheus/alerts.yml:ro
-      - ./data/prom:/prometheus
-    ports:
-      - "9090:9090"
-    networks:
-      sig:
-        ipv4_address: 172.20.0.41
-    restart: unless-stopped
-
-  grafana:
-    image: grafana/grafana:11.1.0
-    environment:
-      GF_SECURITY_ADMIN_PASSWORD: admin
-      GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
-    volumes:
-      - ./data/grafana:/var/lib/grafana
-      - ./metrics/grafana-datasources.yml:/etc/grafana/provisioning/datasources/ds.yml:ro
-    ports:
-      - "3000:3000"
-    networks:
-      sig:
-        ipv4_address: 172.20.0.42
     restart: unless-stopped
 
 networks:

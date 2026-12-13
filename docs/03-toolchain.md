@@ -230,17 +230,6 @@ docker compose exec -T kamailio kamcmd dispatcher.list    # 后端 FS 状态
 docker compose exec -T kamailio kamcmd ul.dump | grep -c Contacts
 ```
 
-导出器用的 JSON-RPC 和 `kamcmd` 是同一套 RPC，只是走了 HTTP：
-
-```bash
-docker compose exec -T kamailio sh -c \
-  'wget -qO- --header="Content-Type: application/json" \
-   --post-data="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tm.stats\"}" \
-   http://127.0.0.1:8080/RPC'
-```
-
-（`wget` 不一定在镜像里；没有就继续用 `kamcmd`，效果一样。）
-
 ---
 
 ## 8. fs_cli：FreeSWITCH 内部状态
@@ -322,7 +311,7 @@ openssl s_client -connect 127.0.0.1:5061 -servername lab.local </dev/null 2>&1 \
 4. **看谁先挂**：第一个 `BYE`/`CANCEL` 的方向，基本决定责任边界。
 5. **看 SDP**：`c=`、`m=` 端口、`a=rtpmap` 交集、方向属性。
 6. **看媒体**：`tshark -z rtp,streams`，双向包数、SSRC、丢包。
-7. **对齐日志与话单**：FS `uuid_dump`、Kamailio `ul.dump`/`tm.stats`、CDR `hangup_cause`。
+7. **对齐日志**：FS `uuid_dump`、Kamailio `ul.dump`/`tm.stats`。
 
 七步走完还定位不到，才需要加日志或改配置——这时你已经知道该在哪一层加。
 
@@ -332,7 +321,7 @@ openssl s_client -connect 127.0.0.1:5061 -servername lab.local </dev/null 2>&1 \
 
 1. **抓包三限**：限端口、限文件大小（环形）、限时长；先看磁盘余量。
 2. **时间同步**：所有节点 NTP 对齐，否则多段抓包的时间轴对不上，Call-ID 也对不齐。
-3. **先取证再动手**：改配置前把 pcap、`uuid_dump`、话单、关键日志存一份。
+3. **先取证再动手**：改配置前把 pcap、`uuid_dump`、关键日志存一份。
 4. **一次只改一个变量**，并记录回滚点。
 5. **隐私合规**：号码、IP、SDP、录音都是个人信息；抓包要审批、脱敏、限期删除。
 6. **不要把实验工具带上生产**：`sipp`、`sipvicious`、无鉴权压测脚本会打真实路由。
