@@ -108,8 +108,22 @@ silent-timeout = 3600
 
 
 tcp抓包：
-tcpdump -i any -s0 -y LINUX_SLL -w /tmp/f1_new.pcap 'udp portrange 30000-30100' -c 400
+tcpdump -i any -s0 -y LINUX_SLL -w /tmp/f2.pcap 'udp portrange 30000-30100' -c 400
+复制包到主机：docker-compose cp rtpengine:/tmp/f2.pcap /tmp/f2.pcap
 查看：tshark -r /tmp/f1_new.pcap -q -o "rtp.heuristic_rtp:TRUE" -z rtp,streams
 
 客户端：
-tcpdump -i any -s0 -y LINUX_SLL -c 200 'udp and not port 5060'
+tcpdump -i any -s0 -y LINUX_SLL -c 200 'udp and port 5060'
+
+tcp收到包，但是应用没有正常处理排查思路：
+网卡到程序处理链路：
+① 网卡到达       tcpdump -i any        ← 你已经在这一层确认了
+② 内核过滤       iptables/nftables    ← 最常见、最隐蔽，且 tcpdump 抓到不代表过了这层
+③ 内核到 socket  netstat/ss + 进程 fd  ← 端口没监听、全连接队列满
+④ 应用收到       kamcmd/siptrace 计数  ← 程序真的看到这个包了吗
+⑤ 应用发出       tcpdump 出方向        ← 程序处理了但没回/没转发
+
+488编码不匹配问题：
+kamailio发起的请求看：a=rtpmap的内容
+
+freeswitch查看支持的协议：fs_cli -x "sofia status profile internal"

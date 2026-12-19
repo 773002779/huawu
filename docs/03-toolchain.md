@@ -218,6 +218,10 @@ Request-URI 也不换成 FreeSWITCH 的 Contact，这两条请求会被 Kamailio
 
 注意：Kamailio 侧关了鉴权，所以 SIPp 不用带鉴权就能打通；生产压测必须带鉴权，别拿这套参数直接打真实环境。
 
+还有一点容易踩坑：**SIPp 默认不发 RTP**。它的 `-mp`（默认 6000）是给 `-rtp_echo` 用的——只把收到的 RTP 原样回给发送方，不加这个参数就只有信令。
+所以 `verify.sh` 的 9196 呼叫只验证信令链路，这种呼叫里抓不到媒体包是正常的。
+要观察媒体（RTP 双向包数、`rtp,streams`）必须用两个 baresip 终端真实互拨（docs/01 第 6 节）。
+
 ---
 
 ## 7. kamcmd：Kamailio 内部状态
